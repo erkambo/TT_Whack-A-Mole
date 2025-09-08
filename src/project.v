@@ -3,28 +3,59 @@
 //-----------------------------------------------------------------------------  
 // Button debouncer module  
 //-----------------------------------------------------------------------------  
-module button_debouncer #(  
-    parameter DEBOUNCE_CYCLES = 4  // Number of cycles button must be stable  
-)(  
-    input  wire clk,  
-    input  wire rst_n,  
-    input  wire btn_in,    // Raw button input  
-    output reg  btn_out    // Debounced output  
-);  
-    reg [DEBOUNCE_CYCLES-1:0] shift;  
-    always @(posedge clk or negedge rst_n) begin  
-        if (!rst_n) begin  
-            shift   <= {DEBOUNCE_CYCLES{1'b0}};  
-            btn_out <= 1'b0;  
-        end else begin  
-            shift <= {shift[DEBOUNCE_CYCLES-2:0], btn_in};  
-            if (&shift)        // All 1's = stable press  
-                btn_out <= 1'b1;  
-            else if (~|shift)  // All 0's = stable release  
-                btn_out <= 1'b0;  
-        end  
-    end  
-endmodule  
+module button_debouncer #(
+    `ifdef SIMULATION
+        parameter DEBOUNCE_CYCLES = 4      // Short value for quick simulations
+    `else
+        parameter DEBOUNCE_CYCLES = 20000  // 20ms debounce for 1MHz hardware clock
+    `endif
+)( 
+    input  wire clk, 
+    input  wire rst_n, 
+    input  wire btn_in,  // Raw, asynchronous button input 
+    output reg  btn_out  // Debounced and synchronized output 
+); 
+    // Calculate the required width for the counter
+    localparam COUNTER_WIDTH = $clog2(DEBOUNCE_CYCLES);
+
+    // Two-flop synchronizer for the asynchronous input
+    reg btn_sync1, btn_sync2;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            btn_sync1 <= 1'b0;
+            btn_sync2 <= 1'b0;
+        end else begin
+            btn_sync1 <= btn_in;
+            btn_sync2 <= btn_sync1;
+        end
+    end
+
+    // Debounce counter
+    reg [COUNTER_WIDTH-1:0] count; 
+
+    always @(posedge clk or negedge rst_n) begin 
+        if (!rst_n) begin 
+            btn_out <= 1'b0; 
+            count   <= 0;
+        end else begin 
+            // If the synchronized input is different from the stable output
+            if (btn_sync2 != btn_out) begin
+                // Increment counter, but stop at the max value
+                if (count < DEBOUNCE_CYCLES) begin
+                    count <= count + 1;
+                end else begin
+                    // Counter has maxed out, the signal is stable
+                    // Update the output and reset the counter
+                    btn_out <= btn_sync2;
+                    count   <= 0;
+                end
+            end else begin
+                // The input matches the stable output, so reset the counter
+                count <= 0;
+            end
+        end 
+    end 
+endmodule
 
 //-----------------------------------------------------------------------------  
 // LFSR for segment selection  
@@ -115,6 +146,7 @@ module game_timer(
     `else
         localparam TARGET_COUNT = 25'd15_000_000;
     `endif
+    
 
     // detect rising edge of start_btn
     wire start_edge = start_btn && !prev_start;
